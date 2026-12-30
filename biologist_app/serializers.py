@@ -14,19 +14,52 @@ from .models import (
 # =========================
 # AUTH – REGISTER SERIALIZER
 # =========================
+
 class RegisterSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True)
 
+    full_name = serializers.CharField(write_only=True)
+    phone_number = serializers.CharField(write_only=True)
+    institution_name = serializers.CharField(write_only=True)
+
     class Meta:
         model = User
-        fields = ["username", "email", "password"]
+        fields = [
+            "username",
+            "email",
+            "password",
+            "full_name",
+            "phone_number",
+            "institution_name",
+        ]
 
     def create(self, validated_data):
-        return User.objects.create_user(
+        full_name = validated_data.pop("full_name")
+        phone_number = validated_data.pop("phone_number")
+        institution_name = validated_data.pop("institution_name")
+
+        name_parts = full_name.strip().split(maxsplit=1)
+
+        first_name = name_parts[0] if name_parts else ""
+        last_name = name_parts[1] if len(name_parts) > 1 else ""
+
+        user = User.objects.create_user(
             username=validated_data["username"],
             email=validated_data.get("email", ""),
             password=validated_data["password"],
+            first_name=first_name,
+            last_name=last_name,
         )
+
+        from .models import UserProfile
+
+        UserProfile.objects.create(
+            user=user,
+            phone_number=phone_number,
+            institution_name=institution_name,
+        )
+
+        return user
 
 
 # =========================
@@ -126,8 +159,39 @@ class TeamMemberSerializer(serializers.ModelSerializer):
 class EnquirySerializer(serializers.ModelSerializer):
     class Meta:
         model = Enquiry
-        fields = "__all__"
+        fields = [
+            "id",
+            "name",
+            "email",
+            "phone",
+            "institution_name",
+            "message",
+            "product",
+            "variant",
+            "created_at",
+        ]
+
+        read_only_fields = ["id", "created_at"]
+
         extra_kwargs = {
-            "product": {"required": False, "allow_null": True},
-            "variant": {"required": False, "allow_null": True},
+            "product": {
+                "required": False,
+                "allow_null": True
+            },
+            "variant": {
+                "required": False,
+                "allow_null": True
+            },
+            "phone": {
+                "required": False,
+                "allow_blank": True
+            },
+            "institution_name": {
+                "required": False,
+                "allow_blank": True
+            },
+            "message": {
+                "required": False,
+                "allow_blank": True
+            },
         }

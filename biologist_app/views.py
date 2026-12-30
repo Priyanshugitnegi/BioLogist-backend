@@ -11,6 +11,9 @@ from django.contrib.auth.models import User
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import cache_page
 
+from django.conf import settings
+from django.core.mail import send_mail
+
 from .models import (
     Product,
     ProductVariant,
@@ -131,13 +134,76 @@ class TeamMemberViewSet(viewsets.ReadOnlyModelViewSet):
 # =========================
 # ENQUIRY API
 # =========================
+
+# =========================
+# ENQUIRY API + EMAIL NOTIFICATION
+# =========================
+
 class EnquiryCreateView(APIView):
+    permission_classes = [permissions.AllowAny]
+
     def post(self, request):
         serializer = EnquirySerializer(data=request.data)
-        if serializer.is_valid():
-            serializer.save()
+
+        if not serializer.is_valid():
             return Response(
-                {"message": "Enquiry submitted successfully"},
-                status=status.HTTP_201_CREATED
+                serializer.errors,
+                status=status.HTTP_400_BAD_REQUEST
             )
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        enquiry = serializer.save()
+
+        product_name = (
+            enquiry.product.name if enquiry.product else "General Enquiry"
+        )
+
+        variant_details = "Not specified"
+
+        if enquiry.variant:
+            variant_details = (
+                f"{enquiry.variant.catalog_number} - "
+                f"{enquiry.variant.quantity} {enquiry.variant.unit}"
+            )
+
+        subject = f"New BioLogist Enquiry - {product_name}"
+
+        message = f"""
+New customer enquiry received on BioLogist.
+
+Customer Name: {enquiry.name}
+Email: {enquiry.email}
+Phone: {enquiry.phone}
+Institution / Company: {enquiry.institution_name}
+
+Product: {product_name}
+Variant: {variant_details}
+
+Customer Message:
+{enquiry.message}
+
+Submitted At: {enquiry.created_at}
+"""
+
+        email_sent = False
+
+        try:
+            send_mail(
+                subject=subject,
+                message=message,
+                from_email=settings.DEFAULT_FROM_EMAIL,
+                recipient_list=[settings.ENQUIRY_RECEIVER],
+                fail_silently=False,
+            )
+            email_sent = True
+
+        except Exception:
+            import logging
+            logging.exception("BioLogist enquiry email failed")
+
+        return Response(
+            {
+                "message": "Enquiry submitted successfully",
+                "email_sent": email_sent,
+            },
+            status=status.HTTP_201_CREATED
+        )

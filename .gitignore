@@ -38,3 +38,8 @@ frontend/
 # ❗ Excel files are REQUIRED for Render import
 # DO NOT ignore .xlsx
 # *.xlsx   ❌ (intentionally commented)
+
+# Local development files
+venv312/
+db_backup_before_import.sqlite3
+models_backup.py
