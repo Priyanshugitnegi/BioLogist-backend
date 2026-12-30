@@ -1,3 +1,9 @@
+
+import json
+import logging
+import urllib.request
+import urllib.error
+
 from rest_framework import viewsets, status, generics, permissions
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -12,7 +18,6 @@ from django.utils.decorators import method_decorator
 from django.views.decorators.cache import cache_page
 
 from django.conf import settings
-from django.core.mail import send_mail
 
 from .models import (
     Product,
@@ -30,9 +35,14 @@ from .serializers import (
     RegisterSerializer,
 )
 
+
+logger = logging.getLogger(__name__)
+
+
 # =========================
 # REACT ENTRY
 # =========================
+
 def home(request, *args, **kwargs):
     return render(request, "home.html")
 
@@ -40,6 +50,7 @@ def home(request, *args, **kwargs):
 # =========================
 # AUTH – REGISTER (CUSTOMER)
 # =========================
+
 class RegisterView(generics.CreateAPIView):
     queryset = User.objects.all()
     serializer_class = RegisterSerializer
@@ -49,7 +60,8 @@ class RegisterView(generics.CreateAPIView):
 # =========================
 # PRODUCTS (LIST + DETAIL)
 # =========================
-@method_decorator(cache_page(60 * 10), name='list')   # ⭐ Cache list API for 10 min
+
+@method_decorator(cache_page(60 * 10), name='list')
 class ProductViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = ProductSerializer
 
@@ -85,7 +97,9 @@ class ProductViewSet(viewsets.ReadOnlyModelViewSet):
                     seen.add(product.name)
                     picked_ids.append(product.id)
 
-            return base_qs.filter(id__in=picked_ids).order_by("name")
+            return base_qs.filter(
+                id__in=picked_ids
+            ).order_by("name")
 
         return base_qs.order_by("name")
 
@@ -93,6 +107,7 @@ class ProductViewSet(viewsets.ReadOnlyModelViewSet):
 # =========================
 # PRODUCT DETAIL (BY SLUG)
 # =========================
+
 class ProductDetailBySlug(APIView):
     permission_classes = [permissions.AllowAny]
 
@@ -103,6 +118,7 @@ class ProductDetailBySlug(APIView):
             .prefetch_related("variants"),
             slug=slug
         )
+
         serializer = ProductSerializer(product)
         return Response(serializer.data)
 
@@ -110,6 +126,7 @@ class ProductDetailBySlug(APIView):
 # =========================
 # CATEGORIES
 # =========================
+
 class CategoryViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = CategorySerializer
 
@@ -126,17 +143,14 @@ class CategoryViewSet(viewsets.ReadOnlyModelViewSet):
 # =========================
 # TEAM
 # =========================
+
 class TeamMemberViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = TeamMember.objects.order_by("order")
     serializer_class = TeamMemberSerializer
 
 
 # =========================
-# ENQUIRY API
-# =========================
-
-# =========================
-# ENQUIRY API + EMAIL NOTIFICATION
+# ENQUIRY API + BREVO HTTP EMAIL
 # =========================
 
 class EnquiryCreateView(APIView):
@@ -187,18 +201,47 @@ Submitted At: {enquiry.created_at}
         email_sent = False
 
         try:
-            send_mail(
-                subject=subject,
-                message=message,
-                from_email=settings.DEFAULT_FROM_EMAIL,
-                recipient_list=[settings.ENQUIRY_RECEIVER],
-                fail_silently=False,
+            api_key = settings.BREVO_API_KEY
+
+            if not api_key:
+                raise ValueError("BREVO_API_KEY is not configured")
+
+            payload = {
+                "sender": {
+                    "name": "BioLogist",
+                    "email": settings.DEFAULT_FROM_EMAIL,
+                },
+                "to": [
+                    {
+                        "email": settings.ENQUIRY_RECEIVER
+                    }
+                ],
+                "subject": subject,
+                "textContent": message,
+            }
+
+            req = urllib.request.Request(
+                "https://api.brevo.com/v3/smtp/email",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={
+                    "accept": "application/json",
+                    "api-key": api_key,
+                    "content-type": "application/json",
+                },
+                method="POST",
             )
-            email_sent = True
+
+            with urllib.request.urlopen(req, timeout=20) as response:
+                email_sent = response.status in (200, 201, 202)
+
+                if not email_sent:
+                    logger.error(
+                        "Brevo returned unexpected status: %s",
+                        response.status
+                    )
 
         except Exception:
-            import logging
-            logging.exception("BioLogist enquiry email failed")
+            logger.exception("BioLogist Brevo API email failed")
 
         return Response(
             {
